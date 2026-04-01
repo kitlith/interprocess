@@ -29,7 +29,7 @@ internal static partial class Interop
     internal static IntPtr CreateOrOpenSemaphore(string name, uint initialCount)
     {
         var handle = SemaphoreOpen(
-            name, OCREAT, 0, 0, 0, 0, 0, 0, (uint)PosixFilePermissions.ACCESSPERMS, initialCount);
+            Util.SemaphoreNameHash(name), OCREAT, 0, 0, 0, 0, 0, 0, (uint)PosixFilePermissions.ACCESSPERMS, initialCount);
 
         if (handle != SemFailed)
             return handle;

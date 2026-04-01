@@ -6,28 +6,31 @@ namespace Cloudtoid.Interprocess.Semaphore.Wine;
 internal static partial class Interop
 {
     private const string Lib = "shmbridge.dll.so";
-    private const uint SEMVALUEMAX = 32767;
-    private const int OCREAT = 0x040;    // Create the semaphore if it does not exist
+    private const int SEMVALUEMAX = 32767;
+    private const int OCREAT = 0x0200;  // create the semaphore if it does not exist
 
     private const int ENOENT = 2;        // The named semaphore does not exist.
     private const int EINTR = 4;         // Semaphore operation was interrupted by a signal.
-    private const int EAGAIN = 11;       // Couldn't be acquired (sem_trywait)
+    private const int EDEADLK = 11;      // A deadlock was detected.
     private const int ENOMEM = 12;       // Out of memory
     private const int EACCES = 13;       // Semaphore exists, but the caller does not have permission to open it.
     private const int EEXIST = 17;       // O_CREAT and O_EXCL were specified and the semaphore exists.
     private const int EINVAL = 22;       // Invalid semaphore or operation on a semaphore
     private const int ENFILE = 23;       // Too many semaphores or file descriptors are open on the system.
     private const int EMFILE = 24;       // The process has already reached its limit for semaphores or file descriptors in use.
-    private const int ENAMETOOLONG = 36; // The specified semaphore name is too long
-    private const int EOVERFLOW = 75;    // The maximum allowable value for a semaphore would be exceeded.
-    private const int ETIMEDOUT = 110;   // The call timed out before the semaphore could be locked.
+    private const int EAGAIN = 35;       // The semaphore is already locked.
+    private const int ENAMETOOLONG = 63; // The specified semaphore name is too long
+    private const int EOVERFLOW = 84;    // The maximum allowable value for a semaphore would be exceeded.
+
+    private static readonly IntPtr SemFailed = new(-1);
 
     private static unsafe int Error => Marshal.GetLastWin32Error();
 
     internal static IntPtr CreateOrOpenSemaphore(string name, uint initialCount)
     {
-        var handle = SemaphoreOpen(name, OCREAT, (uint)PosixFilePermissions.ACCESSPERMS, initialCount);
-        if (handle != IntPtr.Zero)
+        var handle = SemaphoreOpen(Util.SemaphoreNameHash(name), OCREAT, (uint)PosixFilePermissions.ACCESSPERMS, initialCount);
+        Console.WriteLine($"[Semaphore] Create => {handle}");
+        if (handle != SemFailed)
             return handle;
 
         int err = Error;
@@ -83,6 +86,7 @@ internal static partial class Interop
 
     internal static void Close(IntPtr handle)
     {
+        Console.WriteLine($"[Semaphore] Close({handle})");
         if (SemaphoreClose(handle) == 0)
             return;
 
@@ -99,6 +103,7 @@ internal static partial class Interop
 
     internal static void Unlink(string name)
     {
+        Console.WriteLine($"[Semaphore] Unlink({name})");
         if (SemaphoreUnlink(name) == 0)
             return;
 
@@ -124,30 +129,20 @@ internal static partial class Interop
         if (millisecondsTimeout == Timeout.Infinite)
         {
             Wait(handle);
-            return true;
         }
-        else if (millisecondsTimeout == 0)
+        else
         {
-            if (SemaphoreTryWait(handle) == 0)
-                return true;
-
-            int err = Error;
-            switch (err)
+            var stopwatch = ValueStopwatch.StartNew();
+            while (!TryWait(handle))
             {
-                case EINTR:
-                case EAGAIN:
+                if (stopwatch.GetElapsedTime().TotalMilliseconds > millisecondsTimeout)
                     return false;
 
-                case EINVAL:
-                    throw new InvalidPosixSemaphoreException();
-
-                default:
-                    throw new PosixSemaphoreException(err);
+                Thread.Yield();
             }
         }
 
-        var timeout = DateTimeOffset.UtcNow.AddMilliseconds(millisecondsTimeout);
-        return Wait(handle, timeout);
+        return true;
     }
 
     private static void Wait(IntPtr handle)
@@ -169,25 +164,40 @@ internal static partial class Interop
         }
     }
 
-    private static bool Wait(IntPtr handle, PosixTimespec timeout)
+    private static bool TryWait(IntPtr handle)
     {
-        if (SemaphoreTimedWait(handle, ref timeout) == 0)
+        if (SemaphoreTryWait(handle) == 0)
             return true;
 
-        int err = Error;
-        switch (err)
+        return Error switch
         {
-            case ETIMEDOUT:
-            case EINTR:
-                return false;
-
-            case EINVAL:
-                throw new InvalidPosixSemaphoreException();
-
-            default:
-                throw new PosixSemaphoreException(err);
-        }
+            EAGAIN => false,
+            EINVAL => throw new InvalidPosixSemaphoreException(),
+            EDEADLK => throw new PosixSemaphoreException("A deadlock was detected attempting to wait on a semaphore."),
+            EINTR => throw new OperationCanceledException(),
+            _ => throw new PosixSemaphoreException(Error),
+        };
     }
+
+    // private static bool Wait(IntPtr handle, PosixTimespec timeout)
+    // {
+    //     if (SemaphoreTimedWait(handle, ref timeout) == 0)
+    //         return true;
+
+    //     int err = Error;
+    //     switch (err)
+    //     {
+    //         case ETIMEDOUT:
+    //         case EINTR:
+    //             return false;
+
+    //         case EINVAL:
+    //             throw new InvalidPosixSemaphoreException();
+
+    //         default:
+    //             throw new PosixSemaphoreException(err);
+    //     }
+    // }
 
 #if NET9_0_OR_GREATER
 

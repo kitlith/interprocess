@@ -2,6 +2,9 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Cloudtoid.Interprocess;
 
 internal static class Util
@@ -10,7 +13,7 @@ internal static class Util
     internal static readonly bool IsWine;
     internal static readonly string MemoryFilePath;
 
-    private const string LINUX_SHM_DIR = "/dev/shm";
+    private const string LINUX_SHM_DIR = "/tmp/shm";
     static Util()
     {
         bool isLinux = Environment.OSVersion.Platform == PlatformID.Unix;
@@ -51,6 +54,14 @@ internal static class Util
             throw new OperationCanceledException();
 
         token.ThrowIfCancellationRequested();
+    }
+
+    internal static string SemaphoreNameHash(string name) {
+        using (SHA256 sha256 = SHA256.Create()) {
+            var hash = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(name)));
+            hash = hash.Replace('+', '-').Replace('/', '_');
+            return $"/sem_{hash.Substring(0, 24)}";
+        }
     }
 
     [DllImport("ntdll.dll", CharSet = CharSet.Ansi)]
